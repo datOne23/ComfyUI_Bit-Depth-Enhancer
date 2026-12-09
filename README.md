@@ -37,7 +37,19 @@ Export enhanced images as 16-bit TIFF files.
 | `filename_prefix` | STRING | - | Output filename prefix |
 | `color_profile` | STRING | 4 options | Color space (sRGB, Adobe RGB, ProPhoto RGB, Linear) |
 
-### 3. ABCD Bit-Depth Enhancement (8→16)
+### 3. RGGB Save DNG/TIFF
+Save a true 4-channel RGGB RAW array as a DNG or TIFF container with CFA tags. Connect an RGGB npy path `[4,H,W] float32 [0,1]` (e.g. from the ABCD mosaic output) to save the raw Bayer data.
+
+**Parameters:**
+
+| Parameter | Type | Options | Description |
+|-----------|------|---------|-------------|
+| `raw_path` | STRING | - | Path to an RGGB npy file `[4,H,W] float32 [0,1]`. |
+| `format` | STRING | DNG, TIFF | Container format: DNG (with CFA tags) or TIFF. Default: DNG. |
+| `bit_depth` | INT | 8, 10, 12, 14, 16 | Output bit depth. 16 = full precision (no quantization). Default: 16. |
+| `filename_prefix` | STRING | - | Output filename prefix. Default: `rggb_raw`. |
+
+### 4. ABCD Bit-Depth Enhancement (8→16)
 Deep learning model for 8-bit to 16-bit enhancement using the ABCD (Arbitrary Bitwise Coefficient for De-quantization) architecture.
 
 **Based on:** [ABCD - Learning to Restore Compressed Images with Arbitrary Bit-depth](https://github.com/WooKyoungHan/ABCD)
@@ -48,14 +60,28 @@ ABCD uses coordinate-based implicit neural representation to reconstruct quantiz
 - **SwinIR-ABCD** (Recommended) - Swin Transformer-based, highest quality (130h training, 4 GPUs)
 - **RDN-ABCD** - Residual Dense Network, balanced performance (82h training, 2 GPUs)
 - **EDSR-ABCD** - Enhanced Deep Residual, fastest processing (65h training, 1 GPU)
-
 **Parameters:**
+
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `image` | IMAGE | Input 8-bit image |
 | `model` | STRING | Model architecture (SwinIR-ABCD, RDN-ABCD, EDSR-ABCD) |
+| `model_directory` | STRING | Custom directory containing model checkpoints. Leave empty to use `ComfyUI/models/bit_depth_enhancement/abcd` (works on portable ComfyUI installs). Checkpoints expected at `<dir>/abcd/<model_file>.pth`. |
+| `enable_tiling` | BOOLEAN | Process the image in overlapping tiles to save GPU memory, then stitch back into a whole image. Default: False. |
+| `tile_size_mp` | FLOAT | Target tile size in megapixels (1 MP = 1,000,000 pixels). Default: 1.0. |
+| `tile_overlap` | INT | Overlap between adjacent tiles in pixels. Default: 32. |
+| `tile_feathering` | INT | Feathering width in pixels for smooth blending at tile boundaries. Default: 16. |
+| `mosaic_pattern` | STRING | Bayer mosaic pattern for the mosaic output: RGGB, GRBG, GBRG, BGGR. Default: RGGB. |
+| `mosaic_bit_depth` | INT | Quantize the mosaic output to this bit depth (8/10/12/14/16). 16 = no quantization. Default: 16. |
 
-### 4. deepDeband (Banding Removal)
+**Outputs:**
+
+| Output | Type | Description |
+|--------|------|-------------|
+| `enhanced_image` | IMAGE | Full-resolution enhanced image [B, H, W, C] in range [0, 1]. |
+| `mosaic` | IMAGE | RGGB/Bayer mosaic [B, H/2, W/2, 4] in range [0, 1], planes ordered [R, G1, G2, B]. |
+
+### 5. deepDeband (Banding Removal)
 Deep learning model specifically trained for banding artifact removal using gradient-domain processing.
 
 **Based on:** [deepDeband - Deep Gradient-Domain Image Debanding](https://github.com/RaymondLZhou/deepDeband)
