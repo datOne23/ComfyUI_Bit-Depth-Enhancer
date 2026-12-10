@@ -24,6 +24,9 @@ import torch
 import torch.nn.functional as F
 from pathlib import Path
 
+from comfy import model_management
+from comfy import model_patcher
+
 # Import the ABCD model architectures
 current_dir = Path(__file__).parent.parent
 if str(current_dir) not in sys.path:
@@ -73,7 +76,7 @@ class ABCD_BitDepthEnhancement:
     _model_cache = {}
 
     def __init__(self):
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = model_management.get_torch_device()
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -185,11 +188,10 @@ class ABCD_BitDepthEnhancement:
             model_directory: Custom model directory (empty = default ComfyUI dir)
 
         Returns:
-            Loaded model on appropriate device
+            Loaded model patcher managed by ComfyUI
         """
-        cache_key = f"{model_name}_{model_directory}_{self.device}"
+        cache_key = f"{model_name}_{model_directory}"
         if cache_key in self._model_cache:
-            print(f"Using cached {model_name} model")
             return self._model_cache[cache_key]
 
         print(f"Loading {model_name} model...")
@@ -217,13 +219,16 @@ class ABCD_BitDepthEnhancement:
                 f"Please ensure the checkpoint file is valid and compatible."
             )
 
-        model = model.to(self.device)
         model.eval()
+        load_device = model_management.get_torch_device()
+        offload_device = model_management.unet_offload_device()
+        size = model_management.module_size(model)
+        patcher = model_patcher.ModelPatcher(model, load_device=load_device, offload_device=offload_device, size=size)
 
-        self._model_cache[cache_key] = model
-        print(f"Model cached and ready for inference on {self.device}")
+        self._model_cache[cache_key] = patcher
+        print(f"Model cached and ready for inference on {load_device}")
 
-        return model
+        return patcher
 
     # ------------------------------------------------------------------
     # Coordinate grid
@@ -373,6 +378,8 @@ class ABCD_BitDepthEnhancement:
         weight_map = torch.zeros(1, H, W, 1, dtype=img_tensor.dtype, device=self.device)
 
         basis = self._basis()
+        total_tiles = n_tiles_h * n_tiles_w
+        tile_index = 0
 
         for i in range(n_tiles_h):
             y_start = i * stride_h
@@ -382,6 +389,8 @@ class ABCD_BitDepthEnhancement:
             is_end_h = (y_end == H)
 
             for j in range(n_tiles_w):
+                tile_index += 1
+                print(f"ABCD tiling: tile {tile_index}/{total_tiles}")
                 x_start = j * stride_w
                 x_end = min(x_start + tile_side, W)
                 tile_w = x_end - x_start
@@ -390,17 +399,9 @@ class ABCD_BitDepthEnhancement:
 
                 tile = img_tensor[:, :, y_start:y_end, x_start:x_end]
 
-                # Pad edge tiles up to tile_side so the model sees a fixed size
-                pad_h = tile_side - tile_h
-                pad_w = tile_side - tile_w
-                if pad_h > 0 or pad_w > 0:
-                    tile = F.pad(tile, (0, pad_w, 0, pad_h), mode='reflect')
-
-                # Enhance the padded tile, then crop back to valid region
                 enhanced_tile = self._enhance_tensor(
                     tile, abcd_model, model_type, debug=False
                 )
-                enhanced_tile = enhanced_tile[:, :tile_h, :tile_w, :]
                 enhanced_tile = enhanced_tile.to(self.device)
 
                 # Blend mask with feathering at overlap edges
@@ -486,7 +487,9 @@ class ABCD_BitDepthEnhancement:
         Returns:
             (enhanced_image, mosaic) both [B, H, W, C] / [B, H/2, W/2, 4]
         """
-        abcd_model = self.load_model(model, model_directory)
+        abcd_patcher = self.load_model(model, model_directory)
+        model_management.load_models_gpu([abcd_patcher])
+        abcd_model = abcd_patcher.model
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

@@ -19,6 +19,9 @@ import folder_paths
 import os
 from typing import Tuple, Optional
 
+from comfy import model_management
+from comfy import model_patcher
+
 # Import the model architecture
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'models'))
@@ -47,7 +50,7 @@ class DeepDeband:
     _model_cache = {}
 
     def __init__(self):
-        self.device = self._get_device()
+        self.device = model_management.get_torch_device()
 
     @staticmethod
     def _get_device():
@@ -124,10 +127,12 @@ class DeepDeband:
             return (image,)
 
         # Load model
-        model_instance = self._load_model(model)
-        if model_instance is None:
+        patcher = self._load_model(model)
+        if patcher is None:
             print(f"ERROR: Failed to load model '{model}'. Returning original image.")
             return (image,)
+        model_management.load_models_gpu([patcher])
+        model_instance = patcher.model
 
         # Detect input bit depth
         is_16bit = self._detect_bit_depth(image)
@@ -186,7 +191,7 @@ class DeepDeband:
 
         return False  # Default to 8-bit behavior
 
-    def _load_model(self, model_name: str) -> Optional[torch.nn.Module]:
+    def _load_model(self, model_name: str) -> Optional[model_patcher.ModelPatcher]:
         """
         Load and cache the model.
 
@@ -194,10 +199,10 @@ class DeepDeband:
             model_name: Model variant name
 
         Returns:
-            Loaded model instance or None if failed
+            Loaded model patcher or None if failed
         """
         # Check cache
-        cache_key = f"{model_name}_{self.device}"
+        cache_key = f"{model_name}"
         if cache_key in self._model_cache:
             return self._model_cache[cache_key]
 
@@ -235,14 +240,17 @@ class DeepDeband:
             model_instance.load_pretrained(model_path, strict=False)
 
             # Move to device and set eval mode
-            model_instance = model_instance.to(self.device)
             model_instance.eval()
+            load_device = model_management.get_torch_device()
+            offload_device = model_management.unet_offload_device()
+            size = model_management.module_size(model_instance)
+            patcher = model_patcher.ModelPatcher(model_instance, load_device=load_device, offload_device=offload_device, size=size)
 
             # Cache the model
-            self._model_cache[cache_key] = model_instance
+            self._model_cache[cache_key] = patcher
 
-            print(f"Successfully loaded {model_name} on {self.device}")
-            return model_instance
+            print(f"Successfully loaded {model_name} on {load_device}")
+            return patcher
 
         except Exception as e:
             print(f"ERROR loading model {model_name}: {e}")

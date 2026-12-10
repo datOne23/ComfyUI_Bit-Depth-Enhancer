@@ -37,17 +37,18 @@ Export enhanced images as 16-bit TIFF files.
 | `filename_prefix` | STRING | - | Output filename prefix |
 | `color_profile` | STRING | 4 options | Color space (sRGB, Adobe RGB, ProPhoto RGB, Linear) |
 
-### 3. RGGB Save DNG/TIFF
-Save a true 4-channel RGGB RAW array as a DNG or TIFF container with CFA tags. Connect an RGGB npy path `[4,H,W] float32 [0,1]` (e.g. from the ABCD mosaic output) to save the raw Bayer data.
+### 3. Mosaic save as DNG
+Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the ABCD node's `mosaic` output.
 
 **Parameters:**
 
 | Parameter | Type | Options | Description |
 |-----------|------|---------|-------------|
-| `raw_path` | STRING | - | Path to an RGGB npy file `[4,H,W] float32 [0,1]`. |
-| `format` | STRING | DNG, TIFF | Container format: DNG (with CFA tags) or TIFF. Default: DNG. |
+| `mosaic` | IMAGE | - | RGGB mosaic IMAGE `[B,H/2,W/2,4]` (e.g. from ABCD `mosaic` output). |
 | `bit_depth` | INT | 8, 10, 12, 14, 16 | Output bit depth. 16 = full precision (no quantization). Default: 16. |
-| `filename_prefix` | STRING | - | Output filename prefix. Default: `rggb_raw`. |
+| `filename_prefix` | STRING | - | Output filename prefix. Default: `mosaic_rggb`. |
+| `save_path` | STRING | - | Optional directory to save DNG files. Leave empty to use ComfyUI's default output directory. |
+| `mosaic_pattern` | STRING | RGGB, GRBG, GBRG, BGGR | Bayer pattern matching the mosaic input; written to DNG CFA tags. Default: RGGB. |
 
 ### 4. ABCD Bit-Depth Enhancement (8→16)
 Deep learning model for 8-bit to 16-bit enhancement using the ABCD (Arbitrary Bitwise Coefficient for De-quantization) architecture.

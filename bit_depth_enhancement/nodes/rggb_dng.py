@@ -1,16 +1,9 @@
 """
-RGGB Save DNG / TIFF node for ComfyUI
+Mosaic Save DNG node for ComfyUI
 
-Saves a true 4-channel RGGB RAW array as a DNG or TIFF container.
-
-Ported from the RAW-Flow ComfyUI reference (`RAWFlowSaveRawNode` + 
-`_save_rggb_dng_tiff`) and extended with bit-depth options.
-
-Expects an RGGB npy file [4, H, W] float32 [0, 1] (e.g. produced by an RGGB
-mosaic node) and writes a 16-bit TIFF/DNG with CFA tags.
+Saves a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags.
 """
 
-import os
 import time
 from pathlib import Path
 
@@ -28,107 +21,96 @@ def _comfy_output_dir():
     return out
 
 
-def _save_rggb_dng_tiff(raw_rggb_chw, path, fmt, bit_depth=16):
-    """Save true 4-channel RGGB as DNG or TIFF.
+CFA_PATTERN_TAGS = {
+    "RGGB": [0, 1, 1, 2],
+    "GRBG": [1, 0, 2, 1],
+    "GBRG": [1, 2, 0, 1],
+    "BGGR": [2, 1, 1, 0],
+}
 
-    DNG: TIFF/DNG container via tifffile with CFA tags (RGGB).
-    TIFF: 16-bit RGGB [H, W, 4] uint16.
-    """
+
+def _save_rggb_dng(raw_rggb_chw, path, bit_depth=16, mosaic_pattern="RGGB"):
     arr = np.asarray(raw_rggb_chw, dtype=np.float32)
     if arr.ndim != 3 or arr.shape[0] != 4:
         raise ValueError(f"Expected RGGB [4,H,W], got {arr.shape}")
     arr = np.clip(arr, 0.0, 1.0)
 
-    # Quantize to the requested bit depth, then scale to uint16 range.
     if bit_depth is not None and bit_depth < 16:
         levels = float(2 ** int(bit_depth) - 1)
         arr = np.round(arr * levels) / levels
     arr16 = (arr * 65535.0 + 0.5).astype(np.uint16)
 
-    hwc = np.transpose(arr16, (1, 2, 0))  # [H, W, 4]
+    # Pack 4 planes into a single-plane 2x2 Bayer CFA mosaic.
+    # Plane order matches ABCD output: [plane(0,0), plane(0,1), plane(1,0), plane(1,1)]
+    _, h, w = arr16.shape
+    cfa = np.empty((h * 2, w * 2), dtype=np.uint16)
+    cfa[0::2, 0::2] = arr16[0]
+    cfa[0::2, 1::2] = arr16[1]
+    cfa[1::2, 0::2] = arr16[2]
+    cfa[1::2, 1::2] = arr16[3]
 
-    fmt = fmt.upper()
-    if fmt not in ("DNG", "TIFF"):
-        raise ValueError(f"Unsupported format: {fmt}")
+    pattern = mosaic_pattern.upper()
+    cfa_tag = CFA_PATTERN_TAGS.get(pattern)
+    if cfa_tag is None:
+        raise ValueError(f"Unsupported mosaic_pattern: {mosaic_pattern}")
 
-    if fmt == "DNG":
-        try:
-            import tifffile
-
-            photometric = 32803  # CFA
-            cfa_pattern = np.array([[0, 1], [1, 2]], dtype=np.uint8)  # RGGB
-            extratags = [
-                (50706, "B", 4, cfa_pattern.flatten().tolist(), False),  # DNGVersion
-                (50710, "B", 4, [0, 1, 1, 2], False),  # CFARepeatPatternDim
-                (33422, "B", 4, cfa_pattern.flatten().tolist(), False),  # CFAPattern
-                (50711, "H", 3, [1, 1, 1], False),  # CFALayout = rectangular
-                (258, "H", 1, 16, False),  # BitsPerSample
-                (277, "H", 1, 4, False),  # SamplesPerPixel
-            ]
-            tifffile.imwrite(
-                str(path),
-                hwc,
-                photometric=photometric,
-                planarconfig=1,
-                extratags=extratags,
-                metadata=None,
-            )
-            return str(path)
-        except Exception:
-            tiff_path = path.with_suffix(".tiff")
-            return _save_rggb_dng_tiff(raw_rggb_chw, tiff_path, "TIFF", bit_depth=bit_depth)
-
-    # TIFF
     try:
         import tifffile
 
-        tifffile.imwrite(str(path), hwc, photometric="minisblack", planarconfig=1)
+        photometric = 32803  # CFA
+        extratags = [
+            (50706, "B", 4, [1, 4, 0, 0], False),  # DNGVersion 1.4.0.0
+            (50710, "B", 4, [2, 2], False),         # CFARepeatPatternDim
+            (33422, "B", 4, cfa_tag, False),         # CFAPattern
+            (50711, "H", 3, [1, 1, 1], False),       # CFALayout = rectangular
+        ]
+        tifffile.imwrite(
+            str(path),
+            cfa,
+            photometric=photometric,
+            planarconfig=1,
+            extratags=extratags,
+            metadata=None,
+        )
         return str(path)
-    except Exception:
-        try:
-            from PIL import Image
-
-            img = Image.fromarray(hwc, mode="RGBA")
-            img.save(str(path), format="TIFF")
-            return str(path)
-        except Exception as e:
-            raise RuntimeError(
-                f"Failed to save TIFF/DNG (need tifffile or PIL with 4-channel TIFF support): {e}"
-            )
+    except Exception as e:
+        raise RuntimeError(f"Failed to save DNG (tifffile required): {e}")
 
 
-class RGGB_SaveDNG:
+class Mosaic_SaveDNG:
     """
-    Save true RGGB [4,H,W] RAW output to DNG/TIFF.
-
-    Connect an RGGB npy path (e.g. from an RGGB mosaic-producing node) and
-    choose the container format and output bit depth.
+    Save a 4-channel RGGB/Bayer mosaic as a DNG file.
     """
 
-    DESCRIPTION = "Saves a true 4-channel RGGB RAW array as a DNG or TIFF file with CFA tags. Supports 8/10/12/14/16-bit output depth."
+    DESCRIPTION = "Saves a 4-channel RGGB/Bayer mosaic as a DNG file with CFA tags. Supports 8/10/12/14/16-bit output depth."
 
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "raw_path": ("STRING", {
-                    "default": "",
-                    "multiline": False,
-                    "tooltip": "Path to an RGGB npy file [4,H,W] float32 [0,1]. Connect an RGGB mosaic node's npy output path.",
-                }),
-                "format": (["DNG", "TIFF"], {
-                    "default": "DNG",
-                    "tooltip": "Container format: DNG (with CFA tags) or TIFF.",
+                "mosaic": ("IMAGE", {
+                    "tooltip": "RGGB mosaic IMAGE [B,H/2,W/2,4] (e.g. from ABCD node mosaic output).",
                 }),
                 "bit_depth": ([8, 10, 12, 14, 16], {
                     "default": 16,
                     "tooltip": "Output bit depth. 16 = full precision (no quantization).",
                 }),
                 "filename_prefix": ("STRING", {
-                    "default": "rggb_raw",
-                    "tooltip": "Filename prefix for the saved DNG/TIFF file.",
+                    "default": "mosaic_rggb",
+                    "tooltip": "Filename prefix for the saved DNG file.",
                 }),
-            }
+            },
+            "optional": {
+                "save_path": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": "Optional directory to save DNG files. Leave empty to use ComfyUI's default output directory.",
+                }),
+                "mosaic_pattern": (["RGGB", "GRBG", "GBRG", "BGGR"], {
+                    "default": "RGGB",
+                    "tooltip": "Bayer pattern matching the mosaic input; written to DNG CFA tags.",
+                }),
+            },
         }
 
     RETURN_TYPES = ()
@@ -136,39 +118,54 @@ class RGGB_SaveDNG:
     OUTPUT_NODE = True
     CATEGORY = "bitdepth_enhancement"
 
-    def save(self, raw_path, format, bit_depth=16, filename_prefix="rggb_raw"):
-        if not raw_path or not str(raw_path).strip():
-            raise ValueError("raw_path is empty. Connect an RGGB npy path.")
+    def _image_to_rggb_chw(self, image):
+        if not isinstance(image, torch.Tensor):
+            image = torch.as_tensor(image)
+        while image.dim() > 4 and image.shape[0] == 1:
+            image = image.squeeze(0)
+        if image.dim() == 3:
+            image = image.unsqueeze(0)
+        if image.dim() != 4:
+            raise ValueError(f"Expected IMAGE [B,H,W,C], got {tuple(image.shape)}")
+        if image.shape[-1] != 4:
+            if image.shape[1] == 4 and image.shape[-1] != 4:
+                image = image.permute(0, 2, 3, 1).contiguous()
+            else:
+                raise ValueError(f"Expected 4-channel RGGB IMAGE [B,H,W,4], got C={image.shape[-1]}")
+        result = []
+        for b in range(image.shape[0]):
+            arr = image[b].detach().cpu().numpy().astype(np.float32)
+            arr = np.transpose(arr, (2, 0, 1))
+            result.append(arr)
+        return result
 
-        paths = [p.strip() for p in str(raw_path).splitlines() if p.strip()]
+    def save(self, mosaic, bit_depth=16, filename_prefix="mosaic_rggb", save_path="", mosaic_pattern="RGGB"):
+        arrays = self._image_to_rggb_chw(mosaic)
+
         saved = []
-        out_dir = _comfy_output_dir()
+        if save_path and str(save_path).strip():
+            out_dir = Path(str(save_path).strip())
+        else:
+            out_dir = _comfy_output_dir()
+        out_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S")
 
-        for idx, p in enumerate(paths):
-            src = Path(p)
-            if not src.is_file():
-                raise FileNotFoundError(f"RAW npy not found: {src}")
-            arr = np.load(src)
-            if arr.ndim != 3 or arr.shape[0] != 4:
-                raise ValueError(f"Expected RGGB [4,H,W] in {src}, got {arr.shape}")
-
-            ext = ".dng" if format.upper() == "DNG" else ".tiff"
+        for idx, arr in enumerate(arrays):
             safe_prefix = "".join(
                 c for c in filename_prefix if c.isalnum() or c in ("-", "_", ".")
-            ).strip("._") or "rggb_raw"
-            name = f"{safe_prefix}_{stamp}_{idx:02d}{ext}"
+            ).strip("._") or "mosaic_rggb"
+            name = f"{safe_prefix}_{stamp}_{idx:02d}.dng"
             dest = out_dir / name
-            saved_path = _save_rggb_dng_tiff(arr, dest, format, bit_depth=bit_depth)
+            saved_path = _save_rggb_dng(arr, dest, bit_depth=bit_depth, mosaic_pattern=mosaic_pattern)
             saved.append(saved_path)
 
         return {"ui": {"text": saved}}
 
 
 NODE_CLASS_MAPPINGS = {
-    "RGGB_SaveDNG": RGGB_SaveDNG
+    "Mosaic_SaveDNG": Mosaic_SaveDNG
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "RGGB_SaveDNG": "RGGB Save DNG/TIFF"
+    "Mosaic_SaveDNG": "Mosaic save as DNG"
 }
