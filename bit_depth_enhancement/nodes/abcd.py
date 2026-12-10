@@ -14,6 +14,7 @@ Features:
 - Optional tile-and-stitch processing for memory-efficient large images.
 """
 
+import json
 import math
 import os
 import sys
@@ -526,6 +527,7 @@ class ABCD_BitDepthEnhancement:
 
         enhanced_output = torch.stack(enhanced_batch, dim=0)
         mosaic_output = torch.stack(mosaic_batch, dim=0)
+        setattr(mosaic_output, "_metadata", json.dumps({"mosaic_pattern": mosaic_pattern}))
 
         return (enhanced_output, mosaic_output)
 

@@ -59,10 +59,15 @@ def _save_rggb_dng(raw_rggb_chw, path, bit_depth=16, mosaic_pattern="RGGB"):
 
         photometric = 32803  # CFA
         extratags = [
-            (50706, "B", 4, [1, 4, 0, 0], False),  # DNGVersion 1.4.0.0
-            (50710, "B", 4, [2, 2], False),         # CFARepeatPatternDim
-            (33422, "B", 4, cfa_tag, False),         # CFAPattern
-            (50711, "H", 3, [1, 1, 1], False),       # CFALayout = rectangular
+            (50706, "B", 4, [1, 4, 0, 0], True),   # DNGVersion 1.4.0.0
+            (50707, "B", 4, [1, 1, 0, 0], True),   # DNGBackwardVersion 1.1.0.0
+            (50708, "s", 0, "ABCD Bit-Depth Enhancer", True),  # UniqueCameraModel
+            (33421, "H", 2, [2, 2], True),         # CFARepeatPatternDim = [2, 2]
+            (33422, "B", 4, cfa_tag, True),         # CFAPattern
+            (50710, "B", 3, [0, 1, 2], True),      # CFAPlaneColor = [R, G, B]
+            (50711, "H", 1, [1], True),             # CFALayout = rectangular
+            (50714, "H", 1, [0], True),             # BlackLevel = 0
+            (50717, "H", 1, [65535], True),         # WhiteLevel = 65535
         ]
         tifffile.imwrite(
             str(path),
@@ -82,7 +87,7 @@ class Mosaic_SaveDNG:
     Save a 4-channel RGGB/Bayer mosaic as a DNG file.
     """
 
-    DESCRIPTION = "Saves a 4-channel RGGB/Bayer mosaic as a DNG file with CFA tags. Supports 8/10/12/14/16-bit output depth."
+    DESCRIPTION = "Saves a 4-channel RGGB/Bayer mosaic as a DNG file with CFA tags. The mosaic pattern is read automatically from the ABCD mosaic output metadata (defaults to RGGB). Supports 8/10/12/14/16-bit output depth."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -105,10 +110,6 @@ class Mosaic_SaveDNG:
                     "default": "",
                     "multiline": False,
                     "tooltip": "Optional directory to save DNG files. Leave empty to use ComfyUI's default output directory.",
-                }),
-                "mosaic_pattern": (["RGGB", "GRBG", "GBRG", "BGGR"], {
-                    "default": "RGGB",
-                    "tooltip": "Bayer pattern matching the mosaic input; written to DNG CFA tags.",
                 }),
             },
         }
@@ -139,7 +140,17 @@ class Mosaic_SaveDNG:
             result.append(arr)
         return result
 
-    def save(self, mosaic, bit_depth=16, filename_prefix="mosaic_rggb", save_path="", mosaic_pattern="RGGB"):
+    def save(self, mosaic, bit_depth=16, filename_prefix="mosaic_rggb", save_path=""):
+        pattern = "RGGB"
+        meta = getattr(mosaic, "_metadata", None)
+        if meta:
+            try:
+                import json
+
+                pattern = json.loads(meta).get("mosaic_pattern", "RGGB")
+            except Exception:
+                pattern = "RGGB"
+
         arrays = self._image_to_rggb_chw(mosaic)
 
         saved = []
@@ -156,7 +167,7 @@ class Mosaic_SaveDNG:
             ).strip("._") or "mosaic_rggb"
             name = f"{safe_prefix}_{stamp}_{idx:02d}.dng"
             dest = out_dir / name
-            saved_path = _save_rggb_dng(arr, dest, bit_depth=bit_depth, mosaic_pattern=mosaic_pattern)
+            saved_path = _save_rggb_dng(arr, dest, bit_depth=bit_depth, mosaic_pattern=pattern)
             saved.append(saved_path)
 
         return {"ui": {"text": saved}}

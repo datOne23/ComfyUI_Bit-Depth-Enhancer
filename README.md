@@ -38,7 +38,7 @@ Export enhanced images as 16-bit TIFF files.
 | `color_profile` | STRING | 4 options | Color space (sRGB, Adobe RGB, ProPhoto RGB, Linear) |
 
 ### 3. Mosaic save as DNG
-Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the ABCD node's `mosaic` output.
+Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the ABCD node's `mosaic` output. The mosaic pattern is read automatically from the ABCD mosaic output metadata (defaults to RGGB).
 
 **Parameters:**
 
@@ -48,7 +48,6 @@ Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the
 | `bit_depth` | INT | 8, 10, 12, 14, 16 | Output bit depth. 16 = full precision (no quantization). Default: 16. |
 | `filename_prefix` | STRING | - | Output filename prefix. Default: `mosaic_rggb`. |
 | `save_path` | STRING | - | Optional directory to save DNG files. Leave empty to use ComfyUI's default output directory. |
-| `mosaic_pattern` | STRING | RGGB, GRBG, GBRG, BGGR | Bayer pattern matching the mosaic input; written to DNG CFA tags. Default: RGGB. |
 
 ### 4. ABCD Bit-Depth Enhancement (8→16)
 Deep learning model for 8-bit to 16-bit enhancement using the ABCD (Arbitrary Bitwise Coefficient for De-quantization) architecture.
