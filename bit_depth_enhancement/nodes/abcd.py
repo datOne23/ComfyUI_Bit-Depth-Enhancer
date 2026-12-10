@@ -131,11 +131,15 @@ class ABCD_BitDepthEnhancement:
                     "default": 16,
                     "tooltip": "Quantize the mosaic output to this bit depth. 16 = no quantization (full float precision).",
                 }),
+                "debug": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Print per-batch inference debug info (shapes, ranges).",
+                }),
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "IMAGE")
-    RETURN_NAMES = ("enhanced_image", "mosaic")
+    RETURN_TYPES = ("IMAGE", "IMAGE", "STRING")
+    RETURN_NAMES = ("enhanced_image", "mosaic", "mosaic_pattern")
     FUNCTION = "enhance_bit_depth"
     CATEGORY = "bitdepth_enhancement"
 
@@ -191,7 +195,7 @@ class ABCD_BitDepthEnhancement:
         Returns:
             Loaded model patcher managed by ComfyUI
         """
-        cache_key = f"{model_name}_{model_directory}"
+        cache_key = f"{model_name}_{model_directory}_{self.device}"
         if cache_key in self._model_cache:
             return self._model_cache[cache_key]
 
@@ -335,16 +339,16 @@ class ABCD_BitDepthEnhancement:
         f = max(0, feathering)
 
         if f > 0:
-            if not is_start_h and tile_h > f:
+            if not is_start_h and tile_h >= f:
                 ramp = torch.linspace(0, 1, f, dtype=dtype, device=device)
                 mask_h[:f] = ramp
-            if not is_end_h and tile_h > f:
+            if not is_end_h and tile_h >= f:
                 ramp = torch.linspace(1, 0, f, dtype=dtype, device=device)
                 mask_h[-f:] = ramp
-            if not is_start_w and tile_w > f:
+            if not is_start_w and tile_w >= f:
                 ramp = torch.linspace(0, 1, f, dtype=dtype, device=device)
                 mask_w[:f] = ramp
-            if not is_end_w and tile_w > f:
+            if not is_end_w and tile_w >= f:
                 ramp = torch.linspace(1, 0, f, dtype=dtype, device=device)
                 mask_w[-f:] = ramp
 
@@ -360,7 +364,6 @@ class ABCD_BitDepthEnhancement:
         B, C, H, W = img_tensor.shape
         img_tensor = img_tensor.to(self.device)
 
-        total_pixels = H * W
         tile_pixels = max(64 * 64, int(tile_size_mp * 1_000_000))
         tile_side = max(64, int(math.sqrt(tile_pixels)))
 
@@ -470,7 +473,7 @@ class ABCD_BitDepthEnhancement:
     def enhance_bit_depth(self, image, model, model_directory="",
                           enable_tiling=False, tile_size_mp=1.0,
                           tile_overlap=32, tile_feathering=16,
-                          mosaic_pattern="RGGB", mosaic_bit_depth=16):
+                          mosaic_pattern="RGGB", mosaic_bit_depth=16, debug=False):
         """
         Main enhancement function using ABCD models
 
@@ -484,6 +487,7 @@ class ABCD_BitDepthEnhancement:
             tile_feathering: Feathering width in pixels
             mosaic_pattern: Bayer mosaic pattern
             mosaic_bit_depth: Mosaic quantization bit depth
+            debug: Print per-batch inference debug info
 
         Returns:
             (enhanced_image, mosaic) both [B, H, W, C] / [B, H/2, W/2, 4]
@@ -513,7 +517,7 @@ class ABCD_BitDepthEnhancement:
                     )
                 else:
                     enhanced = self._enhance_tensor(
-                        img_tensor, abcd_model, model_type, debug=True
+                        img_tensor, abcd_model, model_type, debug=debug
                     )
 
                 enhanced = torch.clamp(enhanced, 0.0, 1.0)
@@ -529,7 +533,7 @@ class ABCD_BitDepthEnhancement:
         mosaic_output = torch.stack(mosaic_batch, dim=0)
         setattr(mosaic_output, "_metadata", json.dumps({"mosaic_pattern": mosaic_pattern}))
 
-        return (enhanced_output, mosaic_output)
+        return (enhanced_output, mosaic_output, mosaic_pattern)
 
 
 # ====================================================================

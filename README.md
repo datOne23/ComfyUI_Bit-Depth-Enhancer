@@ -38,7 +38,7 @@ Export enhanced images as 16-bit TIFF files.
 | `color_profile` | STRING | 4 options | Color space (sRGB, Adobe RGB, ProPhoto RGB, Linear) |
 
 ### 3. Mosaic save as DNG
-Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the ABCD node's `mosaic` output. The mosaic pattern is read automatically from the ABCD mosaic output metadata (defaults to RGGB).
+Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the ABCD node's `mosaic` output. The mosaic pattern is an explicit input (source of truth); ABCD metadata is used only as a fallback when the input is left at default.
 
 **Parameters:**
 
@@ -46,6 +46,7 @@ Save a 4-channel RGGB/Bayer mosaic as a DNG container with CFA tags. Connect the
 |-----------|------|---------|-------------|
 | `mosaic` | IMAGE | - | RGGB mosaic IMAGE `[B,H/2,W/2,4]` (e.g. from ABCD `mosaic` output). |
 | `bit_depth` | INT | 8, 10, 12, 14, 16 | Output bit depth. 16 = full precision (no quantization). Default: 16. |
+| `mosaic_pattern` | STRING | RGGB, GRBG, GBRG, BGGR | Bayer pattern for the mosaic. Must match the pattern used in ABCD. Connect from ABCD `mosaic_pattern` output. Default: RGGB. |
 | `filename_prefix` | STRING | - | Output filename prefix. Default: `mosaic_rggb`. |
 | `save_path` | STRING | - | Optional directory to save DNG files. Leave empty to use ComfyUI's default output directory. |
 
@@ -73,6 +74,7 @@ ABCD uses coordinate-based implicit neural representation to reconstruct quantiz
 | `tile_feathering` | INT | Feathering width in pixels for smooth blending at tile boundaries. Default: 16. |
 | `mosaic_pattern` | STRING | Bayer mosaic pattern for the mosaic output: RGGB, GRBG, GBRG, BGGR. Default: RGGB. |
 | `mosaic_bit_depth` | INT | Quantize the mosaic output to this bit depth (8/10/12/14/16). 16 = no quantization. Default: 16. |
+| `debug` | BOOLEAN | Print per-batch inference debug info (shapes, ranges). Default: False. |
 
 **Outputs:**
 
@@ -80,6 +82,7 @@ ABCD uses coordinate-based implicit neural representation to reconstruct quantiz
 |--------|------|-------------|
 | `enhanced_image` | IMAGE | Full-resolution enhanced image [B, H, W, C] in range [0, 1]. |
 | `mosaic` | IMAGE | RGGB/Bayer mosaic [B, H/2, W/2, 4] in range [0, 1], planes ordered [R, G1, G2, B]. |
+| `mosaic_pattern` | STRING | The mosaic pattern used (RGGB/GRBG/GBRG/BGGR). Connect to Mosaic_SaveDNG `mosaic_pattern`. |
 
 ### 5. deepDeband (Banding Removal)
 Deep learning model specifically trained for banding artifact removal using gradient-domain processing.
