@@ -470,6 +470,15 @@ class ABCD_BitDepthEnhancement:
     # Main entry point
     # ------------------------------------------------------------------
 
+    def _clear_model_cache(self, abcd_model):
+        """Release VRAM held by cached intermediate features."""
+        for attr in ("feat", "coef_feat", "freq_feat"):
+            if hasattr(abcd_model, attr):
+                try:
+                    delattr(abcd_model, attr)
+                except Exception:
+                    setattr(abcd_model, attr, None)
+
     def enhance_bit_depth(self, image, model, model_directory="",
                           enable_tiling=False, tile_size_mp=1.0,
                           tile_overlap=32, tile_feathering=16,
@@ -505,35 +514,40 @@ class ABCD_BitDepthEnhancement:
         enhanced_batch = []
         mosaic_batch = []
 
-        with torch.no_grad():
-            for b in range(batch_size):
-                img = image[b].to(self.device)
-                img_tensor = img.permute(2, 0, 1).unsqueeze(0)
+        try:
+            with torch.no_grad():
+                for b in range(batch_size):
+                    img = image[b].to(self.device)
+                    img_tensor = img.permute(2, 0, 1).unsqueeze(0)
 
-                if enable_tiling:
-                    enhanced = self._tile_and_stitch(
-                        img_tensor, abcd_model, model_type,
-                        tile_size_mp, tile_overlap, tile_feathering,
-                    )
-                else:
-                    enhanced = self._enhance_tensor(
-                        img_tensor, abcd_model, model_type, debug=debug
-                    )
+                    if enable_tiling:
+                        enhanced = self._tile_and_stitch(
+                            img_tensor, abcd_model, model_type,
+                            tile_size_mp, tile_overlap, tile_feathering,
+                        )
+                    else:
+                        enhanced = self._enhance_tensor(
+                            img_tensor, abcd_model, model_type, debug=debug
+                        )
 
-                enhanced = torch.clamp(enhanced, 0.0, 1.0)
-                enhanced_batch.append(enhanced.cpu())
+                    enhanced = torch.clamp(enhanced, 0.0, 1.0)
+                    enhanced_batch.append(enhanced.cpu())
 
-                mosaic = self._mosaic_from_rgb(enhanced, mosaic_pattern, mosaic_bit_depth)
-                mosaic_batch.append(mosaic.cpu())
+                    mosaic = self._mosaic_from_rgb(enhanced, mosaic_pattern, mosaic_bit_depth)
+                    mosaic_batch.append(mosaic.cpu())
 
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
 
-        enhanced_output = torch.stack(enhanced_batch, dim=0)
-        mosaic_output = torch.stack(mosaic_batch, dim=0)
-        setattr(mosaic_output, "_metadata", json.dumps({"mosaic_pattern": mosaic_pattern}))
+            enhanced_output = torch.stack(enhanced_batch, dim=0)
+            mosaic_output = torch.stack(mosaic_batch, dim=0)
+            setattr(mosaic_output, "_metadata", json.dumps({"mosaic_pattern": mosaic_pattern}))
 
-        return (enhanced_output, mosaic_output, mosaic_pattern)
+            return (enhanced_output, mosaic_output, mosaic_pattern)
+        finally:
+            self._clear_model_cache(abcd_model)
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
 
 # ====================================================================
